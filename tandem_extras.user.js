@@ -16,7 +16,8 @@
 'use strict';
 
 const firstNameMaleProbs = window.firstNameMaleProbs;
-const FACEAPI_MODELS_URL = 'https://rawcdn.githack.com/justadudewhohacks/face-api.js/refs/heads/master/weights';
+const FACEAPI_MODELS_URL ='https://raw.githubusercontent.com/justadudewhohacks/face-api.js/refs/heads/master/weights';
+
 
 unsafeWindow.getFirstNameMaleProb = (firstName) => firstNameMaleProbs[firstName];
 
