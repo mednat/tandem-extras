@@ -102,7 +102,7 @@ const chatsHandler = (() => {
         console.debug('clicked deletebutton');
         (await waitForElement('i[name="delete"]', deleteButton)).click();// try class 0AFkGa_popover if breaks
         console.debug('found popover');
-        (await waitForElement('button.D-2Qra_button D-2Qra_warning')).click();
+        (await waitForElement('button.D-2Qra_warning')).click();
         console.debug('clicked confirm delete');
         
     }
