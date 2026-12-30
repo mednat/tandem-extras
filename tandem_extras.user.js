@@ -333,6 +333,7 @@ const listingsHandler = (() => {
         btn.style.cssText = 'position:fixed; bottom:60px; left:10px; z-index:10000; padding:10px;';
 
         btn.addEventListener('click', () => {
+            btn.blur(); // Don't let Space reopen the batch when returning to listings.
             document.querySelectorAll(profilesSelector).forEach(el => window.open(el.href, '_blank'));
         });
 
