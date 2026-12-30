@@ -31,7 +31,7 @@ const HIDELIST = 'profileBlocklist'; //TODO: update GM storage varname
 const PHOTO_GENDER_CACHE_KEY = 'photoGenderCache';
 
 const LAST_BACKUP_CHATCACHE_SIZE = 'lastBackupChattedCacheSize';
-const BACKUP_CHATCACHE_SIZE_INTERVAL = 200;
+const BACKUP_CHATCACHE_SIZE_INTERVAL = 50;
 function showBackupReminder(delta) {
     if (document.getElementById('backup-reminder')) return;
   
@@ -431,7 +431,8 @@ const listingsHandler = (() => {
         const chattedCacheSize = (await GM.getValue(CHATTED_CACHE, [])).length;
         const chattedCacheLastBkp = (await GM.getValue(LAST_BACKUP_CHATCACHE_SIZE, 0)) 
         console.debug(`chattedCache size is: ${chattedCacheSize}; last backup at: ${chattedCacheLastBkp}`);
-        if ((delta = chattedCacheSize - chattedCacheLastBkp) > BACKUP_CHATCACHE_SIZE_INTERVAL)
+        const delta = chattedCacheSize - chattedCacheLastBkp;
+        if (delta >= BACKUP_CHATCACHE_SIZE_INTERVAL)
             showBackupReminder(delta);
     }
 
@@ -531,9 +532,12 @@ if (typeof navigation !== 'undefined') {
     }, 50);
 }
 
-GM_registerMenuCommand('Download Tandem backup', () => {
+GM_registerMenuCommand('Download Tandem backup', async () => {
+    let chatCount;
     try {
         const data = GM_getValues(GM_listValues());
+        chatCount = data[CHATTED_CACHE]?.length ?? 0;
+        data[LAST_BACKUP_CHATCACHE_SIZE] = chatCount;
         const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const link = document.createElement('a');
@@ -545,5 +549,14 @@ GM_registerMenuCommand('Download Tandem backup', () => {
     } catch (err) {
         console.error('[Tandem Extras] Backup failed', err);
         alert('Could not create the Tandem backup. Check the console for details.');
+        return;
+    }
+
+    try {
+        await GM.setValue(LAST_BACKUP_CHATCACHE_SIZE, chatCount);
+        document.getElementById('backup-reminder')?.remove();
+    } catch (err) {
+        console.error('[Tandem Extras] Could not reset the backup reminder', err);
+        alert('Download started, but the backup reminder could not be reset.');
     }
 });
