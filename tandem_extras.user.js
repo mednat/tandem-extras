@@ -435,6 +435,9 @@ const listingsHandler = (() => {
     let faceapiModelsLoading = false;
     const profileListingsObserver = new MutationObserver(filterProfiles);
     async function visit() {
+        // Backups must never delay listings or keyboard shortcuts.
+        void saveFollowingAndBlockedLists();
+
         if (!firstNameMaleProbs) console.error('First-name male-probabilities not loaded!');
 
         if (!faceapiModelsLoading) {
@@ -489,15 +492,56 @@ async function fetchData(path, action, args) {
         data: JSON.stringify({ payload: CryptoJS.AES.encrypt(payload, ENCRYPTION_KEY).toString() }),
     });
 
-    return JSON.parse(CryptoJS.AES.decrypt(JSON.parse(rsp.responseText), ENCRYPTION_KEY).toString(CryptoJS.enc.Utf8)).response;
+    const body = rsp.responseText || '';
+    const type = rsp.responseHeaders?.match(/^content-type:\s*([^\r\n]+)/im)?.[1] || 'unknown';
+    const info = `HTTP ${rsp.status}, ${type}, ${body.length} chars`;
+    if (!(rsp.status >= 200 && rsp.status < 300)) {
+        throw new Error(`Request failed (${info})`);
+    }
+
+    let encrypted, decoded;
+    try {
+        encrypted = JSON.parse(body);
+    } catch {
+        throw new Error(`Invalid response JSON (${info})`);
+    }
+    try {
+        decoded = CryptoJS.AES.decrypt(encrypted, ENCRYPTION_KEY).toString(CryptoJS.enc.Utf8);
+    } catch {
+        throw new Error(`Could not decode response (${info})`);
+    }
+    try {
+        return JSON.parse(decoded)?.response;
+    } catch {
+        throw new Error(`Invalid decoded JSON (${info})`);
+    }
+}
+
+function saveFollowingAndBlockedLists() {
+    async function saveList(key, action) {
+        try {
+            // TODO: fetch subsequent pages for lists longer than 100.
+            const users = await fetchData('/v2/users', action, { limit: 100 });
+            if (!Array.isArray(users) || !users.every(user => {
+                const id = user?.id;
+                return (typeof id === 'number' || typeof id === 'string') && /^\d+$/.test(id);
+            })) {
+                throw new Error('Expected a list of users with numeric IDs');
+            }
+            await GM.setValue(key, users.map(user => encodeUserId(user.id)));
+        } catch (err) {
+            console.error(`[Tandem Extras] Could not save ${key}`, err?.message || 'Request failed');
+        }
+    }
+
+    return Promise.all([
+        saveList(FOLLOWING_LIST, 'v2/users#listFollowing'),
+        saveList(BLOCKED_LIST, 'v2/users#listBlocked'),
+    ]);
 }
 
 if (window.scriptInitialized) return; // in case of multiple script injections
 window.scriptInitialized = true;
-
-//TODO: handle limits higher than 100 (endpoint doesn't accept as arg)
-GM.setValue(FOLLOWING_LIST, (await fetchData('/v2/users', "v2/users#listFollowing", {"limit":100})).map((user) => encodeUserId(user.id)));
-GM.setValue(BLOCKED_LIST, (await fetchData('/v2/users', "v2/users#listBlocked", {"limit":100})).map((user) => encodeUserId(user.id)));
 
 async function handlePathChange(path) {
     console.log(`path is ${path}`);
