@@ -47,14 +47,24 @@ function showBackupReminder(delta) {
     banner.querySelector('button').onclick = async () => banner.remove();
 }
 
-async function waitForElement(selector, documentScope = document.body, timeout = 5000) {
+function waitFor(check, description, root = document.body) {
     return new Promise((resolve, reject) => {
-        const observer = new MutationObserver(() => {
-            const element = documentScope.querySelector(selector);
-            if (element) { observer.disconnect(); resolve(element); }
-        });
-        observer.observe(documentScope, { childList: true, subtree: true });
-        setTimeout(() => (observer.disconnect(), reject(`timeout waiting for element ${selector}`)), timeout);
+        const observer = new MutationObserver(test);
+        const timer = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error(`Timed out waiting for ${description}`));
+        }, 5000);
+
+        function test() {
+            const result = check();
+            if (!result) return;
+            clearTimeout(timer);
+            observer.disconnect();
+            resolve(result);
+        }
+
+        observer.observe(root, { childList: true, subtree: true });
+        test(); // The preceding click may have rendered the control synchronously.
     });
 }
 
@@ -80,20 +90,52 @@ async function loadImage(url) {
     }));
 }
 
-async function deleteChat(chat) {
-    const deleteButton = chat.querySelector('button.Uh2fna_DeleteButton');
-    deleteButton.click();
-    console.debug('clicked deletebutton');
-    (await waitForElement('i[name="delete"]', deleteButton)).click();// try class 0AFkGa_popover if breaks
-    console.debug('found popover');
-    (await waitForElement('button.D-2Qra_warning')).click();
-    console.debug('clicked confirm delete');
+const deleteWarning = 'button.D-2Qra_warning';
+const chatPreview = '.XX3yqG_conversationPreview p';
+let deletingChats = false;
 
+async function deleteChat(chat, id, phrase) {
+    function checkTarget() {
+        if (!chat.isConnected || chat.id !== id || !chat.querySelector(chatPreview)?.textContent.includes(phrase)) {
+            throw new Error('Conversation changed. Stopping batch deletion.');
+        }
+    }
+
+    checkTarget();
+    if (document.querySelector(deleteWarning)) throw new Error('Close the existing warning first.');
+    chat.querySelector('button.Uh2fna_DeleteButton').click();
+    const option = await waitFor(
+        () => chat.querySelector('button.Uh2fna_DeleteButton i[name="delete"]'), 'delete option', chat
+    );
+    checkTarget();
+    if (!option.isConnected || document.querySelector(deleteWarning)) throw new Error('Unexpected delete menu state.');
+    option.click();
+
+    const button = await waitFor(() => document.querySelector(deleteWarning), 'delete confirmation');
+    checkTarget();
+    if (!button.isConnected || button.disabled || document.querySelectorAll(deleteWarning).length !== 1) {
+        throw new Error('Cannot identify a single active confirmation. Stopping batch deletion.');
+    }
+    button.click();
+    await waitFor(() => !document.querySelector(deleteWarning), 'confirmation to close');
 }
 
-unsafeWindow.deleteChatsWithString = async (s) => {
-    for (const chat of document.querySelectorAll('.Uh2fna_Conversation')) {
-        if (chat.querySelector('.XX3yqG_conversationPreview p')?.textContent.includes(s)) await deleteChat(chat);
+unsafeWindow.deleteChatsWithString = async (phrase) => {
+    if (typeof phrase !== 'string' || !phrase.trim()) throw new Error('Enter a nonempty preview phrase.');
+    if (deletingChats) throw new Error('A batch deletion is already running.');
+
+    const matches = [...document.querySelectorAll('.Uh2fna_Conversation')]
+        .filter(chat => chat.querySelector(chatPreview)?.textContent.includes(phrase))
+        .map(chat => ({ chat, id: chat.id }));
+    if (!matches.length) return;
+    const count = matches.length;
+    if (!confirm(`Delete ${count} ${count === 1 ? 'chat' : 'chats'} whose preview contains "${phrase}"?`)) return;
+
+    deletingChats = true;
+    try {
+        for (const { chat, id } of matches) await deleteChat(chat, id, phrase);
+    } finally {
+        deletingChats = false;
     }
 };
 
@@ -220,6 +262,7 @@ const listingsHandler = (() => {
     }
 
     function getGenderByName(rawName) {
+        if (!firstNameMaleProbs) return;
         const name = rawName.toLowerCase();
         const plainName = name.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); //no unicode combining chars e.g. diacritics
 
@@ -242,11 +285,13 @@ const listingsHandler = (() => {
         if (results) return results.gender === 'male' ? results.genderProbability : 1 - results.genderProbability;
     }
 
-    async function getGenderByPhotoAndCache(img, id, photoGenderCache) {
+    async function getGenderByPhotoAndCache(imgSrc, id, photoGenderCache, visit) {
         if (id in photoGenderCache) return photoGenderCache[id];
-        if (!img) return console.debug(`no img created for ${id}`);
+        if (!visit.canClassify) return;
 
         try {
+            const img = await loadImage(imgSrc);
+            if (visit !== activeVisit) return;
             const faceGender = await getGenderByPhoto(img);
             if (!faceGender) return console.debug(`no faceapi gender result for ID ${id}`);
 
@@ -326,21 +371,18 @@ const listingsHandler = (() => {
     }
 
     const selectedForBatchHide = new Set();
-    function addBatchHideSelectListener(el) {
-        el.addEventListener('click', (e) => {
-            if (e.altKey) {
-                if (selectedForBatchHide.has(el)) {
-                    selectedForBatchHide.delete(el);
-                    el.style.outline = '';
-                } else {
-                    selectedForBatchHide.add(el);
-                    el.style.outline = '2px solid blue';
-                }
-                
-                e.preventDefault();
-                e.stopPropagation();
-            }
-        });
+    function onGridClick(e) {
+        if (!e.altKey) return;
+        const el = e.target.closest(profilesSelector);
+        if (!el?.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (selectedForBatchHide.delete(el)) {
+            el.style.outline = '';
+        } else {
+            selectedForBatchHide.add(el);
+            el.style.outline = '2px solid blue';
+        }
     }
 
     const profilesSelector = '.L6PQWG_thumbnail'+
@@ -348,98 +390,126 @@ const listingsHandler = (() => {
                     ':not([style*="display: none"])';
 
 
-    const alreadyFilteredCache = new Set();
-    let filterProfilesExecution = Promise.resolve();
-    async function filterProfiles() { filterProfilesExecution = (async () => {
-        await filterProfilesExecution;
-        console.log('filterProfiles executing');
+    let activeVisit;
+    let modelsReady;
 
-        // hide 'highlighted profiles'
-        document.querySelector('.ZTDuoa_HighlightedProfileBanner, .YZDwsa_highlightedProfilesBanner')?.style.setProperty('display','none'); 
+    async function loadModels() {
         try {
-            const hidelist = new Set(await GM.getValue(HIDELIST, []));
-            const chattedCache = new Set(await GM.getValue(CHATTED_CACHE, []));
-            const photoGenderCache = await GM.getValue(PHOTO_GENDER_CACHE_KEY, {});
-
-            const profiles =[...document.querySelectorAll(profilesSelector)];
-            
-            console.debug('profiles found: ', profiles);
-
-            await Promise.all(profiles.map(async (el) => {
-                    try {
-                        const id = el.id;
-                        const {src: imgSrc , alt: name} = el.querySelector('div img');
-                        if (!id || !imgSrc || !name) return console.error(`bad regular-profile element; id: ${id}, name: ${name}, imgSrc: ${imgSrc}`, el);
-
-                        if (alreadyFilteredCache.has(id) || !alreadyFilteredCache.add(id)) return;
-
-                        try {
-                            addBatchHideSelectListener(el);
-                        } catch (err) { console.error(`error adding batchhideselectlistener for ${id}`, err); }
-
-                        let img;
-                        try {
-                            img = await loadImage(imgSrc);
-                        } catch (err) { console.error(err); }
-
-                        if (hidelist.has(id) || chattedCache.has(id)) {
-                            el.style.display = 'none';
-                        } else {
-                            const nameMP = getGenderByName(name);
-                            const faceMP = await getGenderByPhotoAndCache(img, id, photoGenderCache)
-                            Object.assign(el.style, getStyleForGender(nameMP, faceMP, maleProbThreshold));
-                            el.gTag = (el.style.display == 'none') ? 'm': 'f'; // TODO: cleanly separate display logic from gender determination logic
-                            Object.assign(el.dataset, { nameMP: String(nameMP), faceMP: String(faceMP) });
-                        }
-                    } catch (err) { console.error(`filterProfiles error for ${el.id}`, err); }
-                })
-            );
-            
-            GM.setValue(PHOTO_GENDER_CACHE_KEY, photoGenderCache);
-        } catch (err) { console.error('filterProfiles error',err); }
-    })();}
-
-    let faceapiModelsLoading = false;
-    const profileListingsObserver = new MutationObserver(filterProfiles);
-    async function visit() {
-        // Backups must never delay listings or keyboard shortcuts.
-        void saveFollowingAndBlockedLists();
-
-        if (!firstNameMaleProbs) console.error('First-name male-probabilities not loaded!');
-
-        if (!faceapiModelsLoading) {
-            faceapiModelsLoading = true;
-            await faceapi.nets.ssdMobilenetv1.loadFromUri(FACEAPI_MODELS_URL); // Face detection
-            await faceapi.nets.ageGenderNet.loadFromUri(FACEAPI_MODELS_URL);   // Gender detection
-            console.log('face-api models loaded!');
+            await faceapi.nets.ssdMobilenetv1.loadFromUri(FACEAPI_MODELS_URL);
+            await faceapi.nets.ageGenderNet.loadFromUri(FACEAPI_MODELS_URL);
+            return true;
+        } catch (err) {
+            console.error('Photo models unavailable. Using cached results and names.', err);
+            return false;
         }
-        if (!faceapi.nets.ssdMobilenetv1.isLoaded || !faceapi.nets.ageGenderNet.isLoaded) return;
+    }
 
-        const waitForListings = new MutationObserver(async () => {
-            const listingsGrid = document.querySelector('.YZDwsa_grid');
-            if (listingsGrid) {
-                console.debug('found listingsGrid')
-                waitForListings.disconnect();
-                profileListingsObserver.observe(listingsGrid, { childList: true });
-                filterProfiles();
+    async function filterProfiles(visit) {
+        if (visit !== activeVisit) return;
+        document.querySelector('.ZTDuoa_HighlightedProfileBanner, .YZDwsa_highlightedProfilesBanner')?.style.setProperty('display', 'none');
+
+        const hidden = new Set(await GM.getValue(HIDELIST, []));
+        const chatted = new Set(await GM.getValue(CHATTED_CACHE, []));
+        const photoCache = await GM.getValue(PHOTO_GENDER_CACHE_KEY, {});
+        if (visit !== activeVisit) return;
+
+        let changed = false;
+        const profiles = [...visit.grid.querySelectorAll(profilesSelector)];
+        await Promise.all(profiles.map(async el => {
+            const id = el.id;
+            if (!id || visit.filtered.get(el) === id) return;
+            if (hidden.has(id) || chatted.has(id)) {
+                el.style.display = 'none';
+                return;
+            }
+
+            const img = el.querySelector('div img');
+            if (!img?.src || !img.alt) return;
+            try {
+                const nameMP = getGenderByName(img.alt);
+                const cached = id in photoCache;
+                if (!cached && visit.canClassify === undefined) return; // Waiting for models.
+                const faceMP = await getGenderByPhotoAndCache(img.src, id, photoCache, visit);
+                if (!cached && id in photoCache) changed = true;
+                if (visit !== activeVisit || el.id !== id || !visit.grid.contains(el)) return;
+
+                Object.assign(el.style, getStyleForGender(nameMP, faceMP, maleProbThreshold));
+                el.gTag = el.style.display === 'none' ? 'm' : 'f';
+                Object.assign(el.dataset, { nameMP: String(nameMP), faceMP: String(faceMP) });
+                visit.filtered.set(el, id);
+            } catch (err) {
+                console.error(`filterProfiles error for ${id}`, err);
+            }
+        }));
+        if (changed && visit === activeVisit) await GM.setValue(PHOTO_GENDER_CACHE_KEY, photoCache);
+    }
+
+    function watchGrid(visit) {
+        function queueFilter() {
+            if (visit.queued) return;
+            visit.queued = true;
+            visit.queue = visit.queue.then(() => {
+                visit.queued = false;
+                return filterProfiles(visit);
+            }).catch(err => console.error('filterProfiles error', err));
+        }
+
+        function findGrid() {
+            if (visit !== activeVisit || visit.grid?.isConnected) return;
+            const grid = document.querySelector('.YZDwsa_grid');
+            if (!grid) return;
+
+            if (!visit.grid) {
                 addBatchHideButton();
                 addOpenAllVisibleProfilesButton();
+            } else {
+                visit.grid.removeEventListener('click', onGridClick, true);
+                selectedForBatchHide.clear();
             }
-        });
-        waitForListings.observe(document.body, { childList: true, subtree: true });
+            visit.grid = grid;
+            grid.addEventListener('click', onGridClick, true);
+            visit.cards.disconnect();
+            visit.cards.observe(grid, { childList: true, subtree: true });
+            queueFilter();
+        }
 
-        const chattedCacheSize = (await GM.getValue(CHATTED_CACHE, [])).length;
-        const chattedCacheLastBkp = (await GM.getValue(LAST_BACKUP_CHATCACHE_SIZE, 0)) 
-        console.debug(`chattedCache size is: ${chattedCacheSize}; last backup at: ${chattedCacheLastBkp}`);
-        const delta = chattedCacheSize - chattedCacheLastBkp;
-        if (delta >= BACKUP_CHATCACHE_SIZE_INTERVAL)
-            showBackupReminder(delta);
+        visit.cards = new MutationObserver(queueFilter);
+        visit.page = new MutationObserver(findGrid);
+        visit.page.observe(document.body, { childList: true, subtree: true });
+        findGrid();
+        modelsReady.then(loaded => {
+            if (!loaded) modelsReady = null; // Retry on the next visit.
+            if (visit !== activeVisit) return;
+            visit.canClassify = loaded;
+            if (visit.grid) queueFilter();
+        });
+    }
+
+    async function visit() {
+        void saveFollowingAndBlockedLists();
+        modelsReady ??= loadModels();
+        const current = {
+            filtered: new WeakMap(),
+            queue: Promise.resolve(),
+        };
+        activeVisit = current;
+        watchGrid(current);
+
+        const size = (await GM.getValue(CHATTED_CACHE, [])).length;
+        const lastBackupSize = await GM.getValue(LAST_BACKUP_CHATCACHE_SIZE, 0);
+        const delta = size - lastBackupSize;
+        if (current === activeVisit && delta >= BACKUP_CHATCACHE_SIZE_INTERVAL) showBackupReminder(delta);
     }
 
     function cleanup() {
-        profileListingsObserver.disconnect();
-        filterProfilesExecution = Promise.resolve();
-        alreadyFilteredCache.clear();
+        if (!activeVisit) return;
+        activeVisit.page.disconnect();
+        activeVisit.cards.disconnect();
+        activeVisit.grid?.removeEventListener('click', onGridClick, true);
+        activeVisit = null;
+        document.getElementById('batchHide')?.remove();
+        document.getElementById('openAllVisibleProfiles')?.remove();
+        for (const el of selectedForBatchHide) el.style.outline = '';
         selectedForBatchHide.clear();
     }
 
