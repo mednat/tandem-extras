@@ -47,11 +47,6 @@ function showBackupReminder(delta) {
     banner.querySelector('button').onclick = async () => banner.remove();
 }
 
-const handleDoubleKeypress = (() => {
-    const keyPresses = new Map();
-    return (key, action) => (Date.now() - keyPresses.get(key) < 250) ? action() : keyPresses.set(key, Date.now());
-})();
-
 async function waitForElement(selector, documentScope = document.body, timeout = 5000) {
     return new Promise((resolve, reject) => {
         const observer = new MutationObserver(() => {
@@ -85,75 +80,31 @@ async function loadImage(url) {
     }));
 }
 
-const chatsHandler = (() => {
-    function getActiveChatId() { //TODO: move to top level, not specific to chatsHandler (e.g. see toggleHidelistInclusion)
-        const id = location.pathname.split('/').pop();
-        if (!id) return console.error('no profile id found in chat path');
-        if (id === 'chats') return console.error('no active chat selected');
+async function deleteChat(chat) {
+    const deleteButton = chat.querySelector('button.Uh2fna_DeleteButton');
+    deleteButton.click();
+    console.debug('clicked deletebutton');
+    (await waitForElement('i[name="delete"]', deleteButton)).click();// try class 0AFkGa_popover if breaks
+    console.debug('found popover');
+    (await waitForElement('button.D-2Qra_warning')).click();
+    console.debug('clicked confirm delete');
 
-        return id;
+}
+
+unsafeWindow.deleteChatsWithString = async (s) => {
+    for (const chat of document.querySelectorAll('.Uh2fna_Conversation')) {
+        if (chat.querySelector('.XX3yqG_conversationPreview p')?.textContent.includes(s)) await deleteChat(chat);
     }
+};
 
-    function navigateChats(direction) {
-        const chats = [...document.querySelectorAll('.Uh2fna_Conversation')];
-        chats[(direction + chats.findIndex(c => c.classList.contains('Uh2fna_active')))]?.click();
+async function recordChatVisit(id) {
+    if (!id || id === 'chats') return; // No conversation selected.
+
+    const chatted = await GM.getValue(CHATTED_CACHE, []);
+    if (!chatted.includes(id)) {
+        await GM.setValue(CHATTED_CACHE, [...chatted, id]);
     }
-
-    async function deleteChat(chat) {
-        const deleteButton = chat.querySelector('button.Uh2fna_DeleteButton');
-        deleteButton.click();
-        console.debug('clicked deletebutton');
-        (await waitForElement('i[name="delete"]', deleteButton)).click();// try class 0AFkGa_popover if breaks
-        console.debug('found popover');
-        (await waitForElement('button.D-2Qra_warning')).click();
-        console.debug('clicked confirm delete');
-        
-    }
-
-    unsafeWindow.deleteChatsWithString = async (s) => {
-        for (const chat of document.querySelectorAll('.Uh2fna_Conversation')) {
-            if (chat.querySelector('.XX3yqG_conversationPreview p')?.textContent.includes(s)) await deleteChat(chat);
-        }
-    };
-    function deleteActiveChat() {
-        const chatToDelete = document.getElementById('conversation_'+getActiveChatId())
-        chatToSelect_id = chatToDelete.nextElementSibling?.id || chatToDelete.previousElementSibling?.id;
-        deleteChat(chatToDelete);
-    }
-
-    function onChatKeydown(e) {
-        if (e.target.tagName === 'TEXTAREA') return;
-        ({
-            'j': () => navigateChats(1), //down
-            'k': () => navigateChats(-1), //up
-            'D': () => handleDoubleKeypress('D', deleteActiveChat),
-        }[e.key]?.());
-    }
-
-    let chatToSelect_id;
-    let chattedCache;
-    async function visit(id) {
-        if (chatToSelect_id) {
-            const chatToSelect = document.getElementById(chatToSelect_id)?.querySelector('a');
-            chatToSelect_id = null;
-            return chatToSelect?.click();
-        }
-
-        document.addEventListener('keydown', onChatKeydown);
-        HTMLElement.prototype.focus = () => {}; // Disable auto-focus chat input to allow for kbd-navigate chatlist
-
-        chattedCache = chattedCache || new Set(await GM.getValue(CHATTED_CACHE, [])); // don't keep reloading when navigating chatlist
-        if (!chattedCache.has(id)) {
-            console.debug(`saving ${id} to chattedCache...`);
-            chattedCache = new Set(await GM.getValue(CHATTED_CACHE, [])); // handle multiple tabs
-            GM.setValue(CHATTED_CACHE, [...chattedCache.add(id)]);
-        }
-    }
-
-    function cleanup() { document.removeEventListener('keydown', onChatKeydown); }
-
-    return { visit, cleanup };
-})();
+}
 
 const profileHandler = (() => {
     function navigateSlideshow(direction) {
@@ -180,7 +131,7 @@ const profileHandler = (() => {
         document.body.appendChild(notification);
     }
 
-    async function toggleHidelistInclusion(fromBlock) {
+    async function toggleHidelistInclusion() {
         const hidelist = new Set(await GM.getValue(HIDELIST, []));
 
         const id = location.pathname.split('/').pop();
@@ -188,7 +139,7 @@ const profileHandler = (() => {
 
         const deleted = hidelist.delete(id);
         await GM.setValue(HIDELIST, [...(deleted ? hidelist : hidelist.add(id))]);
-        if (!fromBlock) createAlertBanner(`Profile ${id} ${deleted ? 'removed from' : 'added to'} hidelist.`, deleted ? 'rgb(55, 255, 142)' : 'rgb(255, 55, 112)');
+        createAlertBanner(`Profile ${id} ${deleted ? 'removed from' : 'added to'} hidelist.`, deleted ? 'rgb(55, 255, 142)' : 'rgb(255, 55, 112)');
     }
 
     const HIDE_COOLDOWN_MS = 400;
@@ -562,9 +513,10 @@ window.scriptInitialized = true;
 async function handlePathChange(path) {
     console.log(`path is ${path}`);
 
-    [listingsHandler, profileHandler, chatsHandler].forEach(h => h.cleanup());
+    listingsHandler.cleanup();
+    profileHandler.cleanup();
 
-    if (path.includes('/chats')) return chatsHandler.visit(path.split('/').pop());
+    if (path.includes('/chats')) return recordChatVisit(path.split('/').pop());
     if (path === '/' || path === '/en' || path === '/community' || path === '/community/near') return listingsHandler.visit();
     if (path.includes('/community')) return profileHandler.visit(path.split('/').pop());
 }
