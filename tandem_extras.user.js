@@ -191,7 +191,19 @@ const profileHandler = (() => {
         if (!fromBlock) createAlertBanner(`Profile ${id} ${deleted ? 'removed from' : 'added to'} hidelist.`, deleted ? 'rgb(55, 255, 142)' : 'rgb(255, 55, 112)');
     }
 
+    const HIDE_COOLDOWN_MS = 400;
+    let lastHidePress = -Infinity;
+
     function onProfileKeydown(e) {
+        if (e.key === 'b') {
+            if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+            if (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+            if (e.timeStamp - lastHidePress < HIDE_COOLDOWN_MS) return;
+
+            lastHidePress = e.timeStamp;
+            return toggleHidelistInclusion();
+        }
+
         ({
             'ArrowLeft': () => navigateSlideshow('back'),
             'ArrowUp': () => navigateSlideshow('back'),
@@ -199,7 +211,6 @@ const profileHandler = (() => {
             'ArrowDown': () => navigateSlideshow('forward'),
             ' ': () => navigateSlideshow('forward'),
             'Escape': () => document.querySelector('.lpg_Kq_outsideContent')?.click(), // exit slideshow
-            'b': () => handleDoubleKeypress('b', toggleHidelistInclusion),
         }[e.key]?.());
     }
 
@@ -208,6 +219,7 @@ const profileHandler = (() => {
     }
 
     function cleanup() {
+        lastHidePress = -Infinity;
         document.removeEventListener('keydown', onProfileKeydown);
         document.querySelectorAll('.custom-notification')?.forEach(el => el.remove());
     }
