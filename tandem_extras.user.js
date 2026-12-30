@@ -8,6 +8,9 @@
 // @require     https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js
 // @grant       GM.setValue
 // @grant       GM.getValue
+// @grant       GM_listValues
+// @grant       GM_getValues
+// @grant       GM_registerMenuCommand
 // @grant       GM.xmlHttpRequest
 // @grant       GM.notification
 // @top-level-await
@@ -562,3 +565,20 @@ if (typeof navigation !== 'undefined') {
       if (location.pathname !== lastPath) handlePathChange(lastPath = location.pathname);
     }, 50);
 }
+
+GM_registerMenuCommand('Download Tandem backup', () => {
+    try {
+        const data = GM_getValues(GM_listValues());
+        const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const link = document.createElement('a');
+        link.download = `tandem-backup-${timestamp}.json`;
+        link.href = URL.createObjectURL(file);
+        // Give Firefox time to start the download before releasing the file.
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        link.click();
+    } catch (err) {
+        console.error('[Tandem Extras] Backup failed', err);
+        alert('Could not create the Tandem backup. Check the console for details.');
+    }
+});
