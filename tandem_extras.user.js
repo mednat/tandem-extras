@@ -8,7 +8,6 @@
 // @require     https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js
 // @grant       GM.setValue
 // @grant       GM.getValue
-// @grant       GM_listValues
 // @grant       GM_getValues
 // @grant       GM_registerMenuCommand
 // @grant       GM.xmlHttpRequest
@@ -651,9 +650,8 @@ window.navigation?.addEventListener('currententrychange', syncPath);
 GM_registerMenuCommand('Download Tandem backup', async () => {
     let chatCount;
     try {
-        const data = GM_getValues(GM_listValues());
+        const data = GM_getValues([CHATTED_CACHE, BLOCKED_LIST, FOLLOWING_LIST, HIDELIST]);
         chatCount = data[CHATTED_CACHE]?.length ?? 0;
-        data[LAST_BACKUP_CHATCACHE_SIZE] = chatCount;
         const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const link = document.createElement('a');
