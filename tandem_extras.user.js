@@ -14,6 +14,7 @@
 // @grant       GM.xmlHttpRequest
 // ==/UserScript==
 
+(() => {
 'use strict';
 
 const firstNameMaleProbs = window.firstNameMaleProbs;
@@ -675,3 +676,4 @@ GM_registerMenuCommand('Download Tandem backup', async () => {
         alert('Download started, but the backup reminder could not be reset.');
     }
 });
+})();
