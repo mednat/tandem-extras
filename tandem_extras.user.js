@@ -237,6 +237,104 @@ const profileHandler = (() => {
     return { visit, cleanup };
 })();
 
+// Observation only. Use the existing listings thumbnail URL, never the profile-page image.
+const photoTracking = (() => {
+    const DAY = 86400000;
+    let ids, stats, dirtyIds, timer;
+
+    function load() {
+        if (stats) return;
+        const saved = GM_getValues(['photoIds', 'photoObservations']);
+        ids = saved.photoIds ?? {};
+        stats = saved.photoObservations ?? {
+            start: Date.now(), visits: 0, comparisons: 0, changes: 0,
+            hiddenComparisons: 0, hiddenChanges: 0, peakChanges: 0, rapidReturns: 0, recent: {}
+        };
+    }
+
+    // Batch observation writes. A listings visit counts each profile at most once.
+    function flush() {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+        if (dirtyIds) GM.setValue('photoIds', ids).catch(console.error);
+        dirtyIds = false;
+        GM.setValue('photoObservations', stats).catch(console.error);
+    }
+
+    function observe(visit, cards, chatted, hidden) {
+        const now = Date.now();
+        for (const card of cards) {
+            const id = card.id;
+            if (!id || chatted.has(id) || visit.observed?.has(id)) continue;
+            const src = card.querySelector('.L6PQWG_picture img')?.src;
+            const prefix = src?.match(/\/([a-f0-9]{6})[a-f0-9]{26}\.jpg(?:[?#]|$)/i)?.[1].toLowerCase();
+            if (!prefix) continue;
+
+            if (!visit.observed) {
+                load();
+                visit.observed = new Set();
+                visit.changes = 0;
+                stats.visits++;
+                for (const [key, entry] of Object.entries(stats.recent)) {
+                    if (now - entry.at > DAY) delete stats.recent[key];
+                }
+            }
+            visit.observed.add(id);
+            const old = ids[id];
+            if (typeof old === 'string') {
+                stats.comparisons++;
+                if (hidden.has(id)) stats.hiddenComparisons++;
+                if (old !== prefix) {
+                    stats.changes++;
+                    stats.peakChanges = Math.max(stats.peakChanges, ++visit.changes);
+                    if (hidden.has(id)) stats.hiddenChanges++;
+                    const last = stats.recent[id];
+                    if (last?.from === prefix && now - last.at <= DAY) stats.rapidReturns++;
+                    stats.recent[id] = { from: old, at: now };
+                }
+            }
+            if (old !== prefix) {
+                ids[id] = prefix;
+                dirtyIds = true;
+            }
+            timer ??= setTimeout(flush, 3000);
+        }
+        if (stats && now - stats.start >= 21 * DAY && !stats.reviewed && !visit.review) {
+            const button = document.createElement('button');
+            button.textContent = 'Review photo stats';
+            button.style.cssText = 'position:fixed;bottom:112px;left:32px;z-index:10001;padding:5px';
+            button.onclick = () => {
+                report();
+                alert(`Photo tracking · ${stats.visits} listings visits
+${stats.hiddenChanges} filename changes in ${stats.hiddenComparisons} repeat sightings of hidden profiles.
+Nothing was unhidden. Run photoStats() in the console for the full summary.`);
+                stats.reviewed = true;
+                button.remove();
+                timer ??= setTimeout(flush, 0);
+            };
+            document.body.appendChild(button);
+            visit.review = button;
+        }
+    }
+
+    function report() {
+        const stored = stats ?? GM_getValues(['photoObservations']).photoObservations;
+        if (!stored) return console.info('No photos observed yet.');
+        const { start, recent, reviewed, ...counts } = stored;
+        console.table({ days: Math.floor((Date.now() - start) / DAY), ...counts });
+    }
+
+    unsafeWindow.photoStats = report;
+    window.addEventListener('pagehide', flush);
+    function leave() {
+        flush();
+        ids = stats = null;
+    }
+
+    return { observe, leave };
+})();
+
 const listingsHandler = (() => {
     function getStyleForGender(nameMP, faceMP, mpThreshold) {
         const myPink = 'rgba(255, 119, 149, .99)';
@@ -432,6 +530,11 @@ const listingsHandler = (() => {
 
         let changed = false;
         const profiles = [...visit.grid.querySelectorAll(profilesSelector)];
+        try {
+            photoTracking.observe(visit, profiles, chatted, hidden);
+        } catch (err) {
+            console.error('Photo observation failed', err);
+        }
         await Promise.all(profiles.map(async el => {
             const id = el.id;
             if (!id || visit.filtered.get(el) === id) return;
@@ -552,6 +655,8 @@ const listingsHandler = (() => {
 
     function cleanup() {
         if (!activeVisit) return;
+        photoTracking.leave();
+        activeVisit.review?.remove();
         activeVisit.page.disconnect();
         activeVisit.cards.disconnect();
         activeVisit.grid?.removeEventListener('click', onGridClick, true);
