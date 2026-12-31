@@ -25,7 +25,18 @@ unsafeWindow.getFirstNameMaleProb = (firstName) => firstNameMaleProbs[firstName]
 const statusDot = document.createElement('span');
 statusDot.style.cssText = 'position:fixed;bottom:12px;left:12px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px white;z-index:10001';
 
+let readyTimer;
 function setStatus(state, message) {
+    clearTimeout(readyTimer);
+    if (state === 'ready' && statusDot.dataset.state === 'busy') {
+        readyTimer = setTimeout(() => paintStatus(state, message), 500);
+    } else {
+        paintStatus(state, message);
+    }
+}
+
+function paintStatus(state, message) {
+    statusDot.dataset.state = state;
     statusDot.style.backgroundColor = { ready: '#15803d', busy: '#e89a05', error: '#d12c39' }[state];
     statusDot.title = `Tandem Extras · ${message}`;
 }
@@ -624,7 +635,8 @@ async function handlePathChange(path) {
 
     const listings = ['/', '/en', '/community', '/community/near'].includes(path);
     statusDot.style.bottom = listings ? '120px' : '12px';
-    setStatus('ready', 'Script running');
+    clearTimeout(readyTimer);
+    if (!listings) paintStatus('ready', 'Script running');
     listingsHandler.cleanup();
     profileHandler.cleanup();
 
