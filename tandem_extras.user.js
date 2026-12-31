@@ -12,8 +12,6 @@
 // @grant       GM_getValues
 // @grant       GM_registerMenuCommand
 // @grant       GM.xmlHttpRequest
-// @grant       GM.notification
-// @top-level-await
 // ==/UserScript==
 
 'use strict';
@@ -48,7 +46,7 @@ function showBackupReminder(delta) {
     banner.innerHTML = `
         <div style="position:fixed;bottom:0;left:0;right:0;background:#f39c12;color:#fff;padding:8px;text-align:center;z-index:9999;font:14px sans-serif">
             📁 Time to backup userscript data, chattedCache grown by ${delta}! 
-            <button onclick="this.parentElement.parentElement.remove()" style="margin-left:10px;background:#e67e22;border:none;color:#fff;padding:2px 8px;cursor:pointer">Dismiss</button>
+            <button style="margin-left:10px;background:#e67e22;border:none;color:#fff;padding:2px 8px;cursor:pointer">Dismiss</button>
         </div>`;
     document.body.appendChild(banner);
 
@@ -341,22 +339,7 @@ const listingsHandler = (() => {
         }
     }
 
-    let maleProbThreshold = 0.8;
-    function addThresholdBox() {
-        const thresholdBox = document.createElement("label");
-        thresholdBox.textContent = 'maleProb cutoff: ';
-        thresholdBox.style.cssText = 'position:fixed; bottom:200px; left:10px; z-index:10000; padding:10px;';
-
-        const input = Object.assign(document.createElement("input"), { type: "number", min: 0, max: 1, step: 0.01, value: maleProbThreshold });
-        thresholdBox.appendChild(input);
-        document.body.appendChild(thresholdBox);
-
-        input.addEventListener('change', () => {
-            input.value = Math.min(1, Math.max(0, parseFloat(input.value) || 0));
-            maleProbThreshold = input.value;
-            console.log(input.value);
-        });
-    }
+    const maleProbThreshold = 0.8;
 
     function addOpenAllVisibleProfilesButton() {
         const btn = document.createElement('button');
@@ -384,7 +367,6 @@ const listingsHandler = (() => {
             selectedForBatchHide.forEach(el => {
                 hidelist.add(el.id);
                 el.style.display = 'none';
-                el.gStyled = false;
             });
 
             await GM.setValue(HIDELIST, [...hidelist]);
@@ -573,7 +555,6 @@ const listingsHandler = (() => {
 })();
 
 function encodeUserId(userId) { return encodeURIComponent(btoa(userId)); } // numerical -> string found in profile URLs
-function decodeUserId(userId) { return atob(decodeURIComponent(userId)); } // string found in profile URLs -> numerical
 
 const ENCRYPTION_KEY = '58Dypu5HvdjTBbz3RRlWBK2PNCZF0OW612DRQKqMSXTJOcuc0uU9MltrVNDlJae8B18nZgzTPnUWq3S5';
 async function fetchData(path, action, args) {
@@ -652,15 +633,19 @@ async function handlePathChange(path) {
     if (path.includes('/community')) return profileHandler.visit(path.split('/').pop());
 }
 
-if (typeof navigation !== 'undefined') {
-    navigation.addEventListener('navigate', (event) => handlePathChange(new URL(event.destination.url).pathname));
-    handlePathChange(location.pathname);
-} else { // fallback for browsers that don't support Navigation API, e.g. Firefox
-    let lastPath;
-    setInterval(() => {
-      if (location.pathname !== lastPath) handlePathChange(lastPath = location.pathname);
-    }, 50);
+let lastPath;
+function syncPath() {
+    const path = location.pathname;
+    if (path === lastPath) return;
+    lastPath = path;
+    handlePathChange(path).catch(err => {
+        if (lastPath === path) setStatus('error', 'Page setup failed. Check the console.');
+        console.error('[Tandem Extras] Page setup failed', err);
+    });
 }
+
+syncPath();
+window.navigation?.addEventListener('currententrychange', syncPath);
 
 GM_registerMenuCommand('Download Tandem backup', async () => {
     let chatCount;
