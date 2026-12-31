@@ -24,6 +24,14 @@ const FACEAPI_MODELS_URL ='https://raw.githubusercontent.com/justadudewhohacks/f
 
 unsafeWindow.getFirstNameMaleProb = (firstName) => firstNameMaleProbs[firstName];
 
+const statusDot = document.createElement('span');
+statusDot.style.cssText = 'position:fixed;bottom:12px;left:12px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px white;z-index:10001';
+
+function setStatus(state, message) {
+    statusDot.style.backgroundColor = { ready: '#15803d', busy: '#e89a05', error: '#d12c39' }[state];
+    statusDot.title = `Tandem Extras · ${message}`;
+}
+
 const BLOCKED_LIST = 'blockedList';
 const FOLLOWING_LIST = 'followingList';
 const CHATTED_CACHE = 'chattedCache';
@@ -300,6 +308,22 @@ const listingsHandler = (() => {
         } catch (err) { console.error(`error getting face gender for id ${id}`, err); }
     }
 
+    const colorsEnabled = () => GM_getValues(['showClassificationColors']).showClassificationColors ?? true;
+    let showColors = true;
+
+    function paintCard(el, color) {
+        el.dataset.tesColor = color;
+        el.style.backgroundColor = showColors ? color : '';
+    }
+
+    GM_registerMenuCommand('Toggle classification colors', async () => {
+        showColors = !colorsEnabled();
+        await GM.setValue('showClassificationColors', showColors);
+        for (const el of document.querySelectorAll('[data-tes-color]')) {
+            el.style.backgroundColor = showColors ? el.dataset.tesColor : '';
+        }
+    });
+
     let gTagHidden = { 'm': true, 'f': false };
     unsafeWindow.toggleShowProfilesByGTag = (g) => { // g: 'm' | 'f'
         const gprofs = [...document.querySelectorAll('.L6PQWG_thumbnail')].filter(el => el.gTag == g);
@@ -311,7 +335,7 @@ const listingsHandler = (() => {
             console.debug(`unhiding ${g}-tagged profiles...`);
             gprofs.forEach(el => {
                 el.style.display = '';
-                if (g == 'm') el.style.backgroundColor = 'rgba(174, 144, 82, 0.79)';
+                if (g == 'm') paintCard(el, 'rgba(174, 144, 82, 0.79)');
             });
             gTagHidden[g] = false;
         }
@@ -433,29 +457,59 @@ const listingsHandler = (() => {
                 if (!cached && id in photoCache) changed = true;
                 if (visit !== activeVisit || el.id !== id || !visit.grid.contains(el)) return;
 
-                Object.assign(el.style, getStyleForGender(nameMP, faceMP, maleProbThreshold));
+                const style = getStyleForGender(nameMP, faceMP, maleProbThreshold);
+                if (style.display) el.style.display = style.display;
+                if (style.backgroundColor) paintCard(el, style.backgroundColor);
                 el.gTag = el.style.display === 'none' ? 'm' : 'f';
                 Object.assign(el.dataset, { nameMP: String(nameMP), faceMP: String(faceMP) });
                 visit.filtered.set(el, id);
             } catch (err) {
+                visit.filterError = true;
                 console.error(`filterProfiles error for ${id}`, err);
             }
         }));
         if (changed && visit === activeVisit) await GM.setValue(PHOTO_GENDER_CACHE_KEY, photoCache);
     }
 
+    function reportStatus(visit) {
+        if (visit !== activeVisit || visit.queued) return;
+        if (visit.filterError) return setStatus('error', 'Filtering error. Check the console.');
+        if (!visit.grid?.isConnected) return setStatus('busy', 'Waiting for listings');
+        if (visit.canClassify === undefined) return setStatus('busy', 'Loading photo models');
+        if (!visit.canClassify) return setStatus('error', 'Photo models unavailable');
+        const cards = [...document.querySelectorAll(profilesSelector)];
+        const outside = cards.filter(el => !visit.grid.contains(el)).length;
+        const missing = cards.filter(el => !el.id).length;
+        const pending = cards.filter(el => !el.id || visit.filtered.get(el) !== el.id).length;
+        const summary = `${pending} of ${cards.length} visible cards unchecked · ${outside} outside grid · ${missing} missing ID`;
+        setStatus(pending ? 'error' : 'ready', summary);
+    }
+
+    statusDot.addEventListener('mouseenter', () => {
+        if (activeVisit && !activeVisit.filtering) reportStatus(activeVisit);
+    });
+
     function watchGrid(visit) {
         function queueFilter() {
             if (visit.queued) return;
             visit.queued = true;
+            setStatus('busy', 'Filtering profiles');
             visit.queue = visit.queue.then(() => {
                 visit.queued = false;
+                visit.filtering = true;
                 return filterProfiles(visit);
-            }).catch(err => console.error('filterProfiles error', err));
+            }).catch(err => {
+                visit.filterError = true;
+                console.error('filterProfiles error', err);
+            }).then(() => {
+                visit.filtering = false;
+                reportStatus(visit);
+            });
         }
 
         function findGrid() {
             if (visit !== activeVisit || visit.grid?.isConnected) return;
+            setStatus('busy', 'Waiting for listings');
             const grid = document.querySelector('.YZDwsa_grid');
             if (!grid) return;
 
@@ -486,7 +540,9 @@ const listingsHandler = (() => {
     }
 
     async function visit() {
+        setStatus('busy', 'Waiting for listings');
         void saveFollowingAndBlockedLists();
+        showColors = colorsEnabled();
         modelsReady ??= loadModels();
         const current = {
             filtered: new WeakMap(),
@@ -580,15 +636,19 @@ function saveFollowingAndBlockedLists() {
 
 if (window.scriptInitialized) return; // in case of multiple script injections
 window.scriptInitialized = true;
+document.body.appendChild(statusDot);
 
 async function handlePathChange(path) {
     console.log(`path is ${path}`);
 
+    const listings = ['/', '/en', '/community', '/community/near'].includes(path);
+    statusDot.style.bottom = listings ? '120px' : '12px';
+    setStatus('ready', 'Script running');
     listingsHandler.cleanup();
     profileHandler.cleanup();
 
     if (path.includes('/chats')) return recordChatVisit(path.split('/').pop());
-    if (path === '/' || path === '/en' || path === '/community' || path === '/community/near') return listingsHandler.visit();
+    if (listings) return listingsHandler.visit();
     if (path.includes('/community')) return profileHandler.visit(path.split('/').pop());
 }
 
