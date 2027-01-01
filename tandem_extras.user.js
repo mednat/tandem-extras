@@ -22,6 +22,39 @@ const FACEAPI_MODELS_URL ='https://raw.githubusercontent.com/justadudewhohacks/f
 
 unsafeWindow.getFirstNameMaleProb = (firstName) => firstNameMaleProbs?.[firstName];
 
+// Tandem markup. Keep deletion controls narrowly scoped to the reviewed conversation.
+const card = '.L6PQWG_thumbnail';
+const deleteMenu = 'button.Uh2fna_DeleteButton';
+const sel = {
+    grid: '.YZDwsa_grid',
+    card,
+    visibleCard: card + ':not(.L6PQWG_skeleton):not([style*="display: none"])',
+    primaryPhoto: '.L6PQWG_picture img',
+    cardImage: 'div img',
+    highlighted: '.ZTDuoa_HighlightedProfileBanner, .YZDwsa_highlightedProfilesBanner',
+
+    profilePhoto: 'img.UpCcUG_profilePicture',
+    slides: '.nBS-dW_slides',
+    arrow: direction => `i[name="arrow_${direction}"]`,
+    closeSlides: '.lpg_Kq_outsideContent',
+
+    conversation: '.Uh2fna_Conversation',
+    chatPreview: '.XX3yqG_conversationPreview p',
+    deleteMenu,
+    deleteOption: deleteMenu + ' i[name="delete"]',
+    deleteWarning: 'button.D-2Qra_warning',
+};
+
+// Elements owned by the userscript.
+const ui = {
+    painted: '[data-tes-color]',
+    dismiss: 'button',
+    backup: 'backup-reminder',
+    openAll: 'openAllVisibleProfiles',
+    batch: 'batchHide',
+    notification: 'custom-notification',
+};
+
 const statusDot = document.createElement('span');
 statusDot.style.cssText = 'position:fixed;bottom:12px;left:12px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px white;z-index:10001';
 
@@ -50,10 +83,10 @@ const PHOTO_GENDER_CACHE_KEY = 'photoGenderCache';
 const LAST_BACKUP_CHATCACHE_SIZE = 'lastBackupChattedCacheSize';
 const BACKUP_CHATCACHE_SIZE_INTERVAL = 50;
 function showBackupReminder(delta) {
-    if (document.getElementById('backup-reminder')) return;
+    if (document.getElementById(ui.backup)) return;
   
     const banner = document.createElement('div');
-    banner.id = 'backup-reminder';
+    banner.id = ui.backup;
     banner.innerHTML = `
         <div style="position:fixed;bottom:0;left:0;right:0;background:#f39c12;color:#fff;padding:8px;text-align:center;z-index:9999;font:14px sans-serif">
             📁 Time to backup userscript data, chattedCache grown by ${delta}! 
@@ -61,7 +94,7 @@ function showBackupReminder(delta) {
         </div>`;
     document.body.appendChild(banner);
 
-    banner.querySelector('button').onclick = async () => banner.remove();
+    banner.querySelector(ui.dismiss).onclick = async () => banner.remove();
 }
 
 function waitFor(check, description, root = document.body) {
@@ -107,42 +140,40 @@ async function loadImage(url) {
     }));
 }
 
-const deleteWarning = 'button.D-2Qra_warning';
-const chatPreview = '.XX3yqG_conversationPreview p';
 let deletingChats = false;
 
 async function deleteChat(chat, id, phrase) {
     function checkTarget() {
-        if (!chat.isConnected || chat.id !== id || !chat.querySelector(chatPreview)?.textContent.includes(phrase)) {
+        if (!chat.isConnected || chat.id !== id || !chat.querySelector(sel.chatPreview)?.textContent.includes(phrase)) {
             throw new Error('Conversation changed. Stopping batch deletion.');
         }
     }
 
     checkTarget();
-    if (document.querySelector(deleteWarning)) throw new Error('Close the existing warning first.');
-    chat.querySelector('button.Uh2fna_DeleteButton').click();
+    if (document.querySelector(sel.deleteWarning)) throw new Error('Close the existing warning first.');
+    chat.querySelector(sel.deleteMenu).click();
     const option = await waitFor(
-        () => chat.querySelector('button.Uh2fna_DeleteButton i[name="delete"]'), 'delete option', chat
+        () => chat.querySelector(sel.deleteOption), 'delete option', chat
     );
     checkTarget();
-    if (!option.isConnected || document.querySelector(deleteWarning)) throw new Error('Unexpected delete menu state.');
+    if (!option.isConnected || document.querySelector(sel.deleteWarning)) throw new Error('Unexpected delete menu state.');
     option.click();
 
-    const button = await waitFor(() => document.querySelector(deleteWarning), 'delete confirmation');
+    const button = await waitFor(() => document.querySelector(sel.deleteWarning), 'delete confirmation');
     checkTarget();
-    if (!button.isConnected || button.disabled || document.querySelectorAll(deleteWarning).length !== 1) {
+    if (!button.isConnected || button.disabled || document.querySelectorAll(sel.deleteWarning).length !== 1) {
         throw new Error('Cannot identify a single active confirmation. Stopping batch deletion.');
     }
     button.click();
-    await waitFor(() => !document.querySelector(deleteWarning), 'confirmation to close');
+    await waitFor(() => !document.querySelector(sel.deleteWarning), 'confirmation to close');
 }
 
 unsafeWindow.deleteChatsWithString = async (phrase) => {
     if (typeof phrase !== 'string' || !phrase.trim()) throw new Error('Enter a nonempty preview phrase.');
     if (deletingChats) throw new Error('A batch deletion is already running.');
 
-    const matches = [...document.querySelectorAll('.Uh2fna_Conversation')]
-        .filter(chat => chat.querySelector(chatPreview)?.textContent.includes(phrase))
+    const matches = [...document.querySelectorAll(sel.conversation)]
+        .filter(chat => chat.querySelector(sel.chatPreview)?.textContent.includes(phrase))
         .map(chat => ({ chat, id: chat.id }));
     if (!matches.length) return;
     const count = matches.length;
@@ -167,9 +198,9 @@ async function recordChatVisit(id) {
 
 const profileHandler = (() => {
     function navigateSlideshow(direction) {
-        const slidesDiv = document.querySelector('.nBS-dW_slides');
-        if (!slidesDiv) return document.querySelector('img.UpCcUG_profilePicture')?.click(); // open slideshow
-        (slidesDiv.querySelector(`i[name="arrow_${direction}"]`))?.click();
+        const slidesDiv = document.querySelector(sel.slides);
+        if (!slidesDiv) return document.querySelector(sel.profilePhoto)?.click(); // open slideshow
+        slidesDiv.querySelector(sel.arrow(direction))?.click();
     }
 
     function createAlertBanner(textContent, backgroundColor) {
@@ -182,7 +213,7 @@ const profileHandler = (() => {
             padding: '10px',
             color: '#fff',
         });
-        notification.className = 'custom-notification';
+        notification.className = ui.notification;
 
         notification.textContent = textContent;
         notification.style.backgroundColor =  backgroundColor;
@@ -220,7 +251,7 @@ const profileHandler = (() => {
             'ArrowRight': () => navigateSlideshow('forward'),
             'ArrowDown': () => navigateSlideshow('forward'),
             ' ': () => navigateSlideshow('forward'),
-            'Escape': () => document.querySelector('.lpg_Kq_outsideContent')?.click(), // exit slideshow
+            'Escape': () => document.querySelector(sel.closeSlides)?.click(), // exit slideshow
         }[e.key]?.());
     }
 
@@ -231,7 +262,7 @@ const profileHandler = (() => {
     function cleanup() {
         lastHidePress = -Infinity;
         document.removeEventListener('keydown', onProfileKeydown);
-        document.querySelectorAll('.custom-notification')?.forEach(el => el.remove());
+        document.querySelectorAll(`.${ui.notification}`)?.forEach(el => el.remove());
     }
 
     return { visit, cleanup };
@@ -267,7 +298,7 @@ const photoTracking = (() => {
         for (const card of cards) {
             const id = card.id;
             if (!id || chatted.has(id) || visit.observed?.has(id)) continue;
-            const src = card.querySelector('.L6PQWG_picture img')?.src;
+            const src = card.querySelector(sel.primaryPhoto)?.src;
             const prefix = src?.match(/\/([a-f0-9]{6})[a-f0-9]{26}\.jpg(?:[?#]|$)/i)?.[1].toLowerCase();
             if (!prefix) continue;
 
@@ -426,14 +457,14 @@ const listingsHandler = (() => {
     GM_registerMenuCommand('Toggle classification colors', async () => {
         showColors = !colorsEnabled();
         await GM.setValue('showClassificationColors', showColors);
-        for (const el of document.querySelectorAll('[data-tes-color]')) {
+        for (const el of document.querySelectorAll(ui.painted)) {
             el.style.backgroundColor = showColors ? el.dataset.tesColor : '';
         }
     });
 
     let gTagHidden = { 'm': true, 'f': false };
     unsafeWindow.toggleShowProfilesByGTag = (g) => { // g: 'm' | 'f'
-        const gprofs = [...document.querySelectorAll('.L6PQWG_thumbnail')].filter(el => el.gTag == g);
+        const gprofs = [...document.querySelectorAll(sel.card)].filter(el => el.gTag == g);
         if(!gTagHidden[g]) {
             console.debug(`hiding ${g}-tagged profiles...`);
             gprofs.forEach(el => el.style.display = 'none');
@@ -452,13 +483,13 @@ const listingsHandler = (() => {
 
     function addOpenAllVisibleProfilesButton() {
         const btn = document.createElement('button');
-        btn.id = 'openAllVisibleProfiles';
+        btn.id = ui.openAll;
         btn.textContent = 'open all';
         btn.style.cssText = 'position:fixed; bottom:60px; left:10px; z-index:10000; padding:10px;';
 
         btn.addEventListener('click', () => {
             btn.blur(); // Don't let Space reopen the batch when returning to listings.
-            document.querySelectorAll(profilesSelector).forEach(el => window.open(el.href, '_blank'));
+            document.querySelectorAll(sel.visibleCard).forEach(el => window.open(el.href, '_blank'));
         });
 
         document.body.appendChild(btn);
@@ -466,7 +497,7 @@ const listingsHandler = (() => {
 
     function addBatchHideButton() {
         const btn = document.createElement('button');
-        btn.id = 'batchHide';
+        btn.id = ui.batch;
         btn.textContent = 'batch hide';
         btn.style.cssText = 'position:fixed; bottom:10px; left:10px; z-index:10000; padding:10px;';
 
@@ -488,7 +519,7 @@ const listingsHandler = (() => {
     const selectedForBatchHide = new Set();
     function onGridClick(e) {
         if (!e.altKey) return;
-        const el = e.target.closest(profilesSelector);
+        const el = e.target.closest(sel.visibleCard);
         if (!el?.id) return;
         e.preventDefault();
         e.stopPropagation();
@@ -499,11 +530,6 @@ const listingsHandler = (() => {
             el.style.outline = '2px solid blue';
         }
     }
-
-    const profilesSelector = '.L6PQWG_thumbnail'+
-                    ':not(.L6PQWG_skeleton)' + 
-                    ':not([style*="display: none"])';
-
 
     let activeVisit;
     let modelsReady;
@@ -540,7 +566,7 @@ const listingsHandler = (() => {
 
     async function filterProfiles(visit) {
         if (visit !== activeVisit) return;
-        document.querySelector('.ZTDuoa_HighlightedProfileBanner, .YZDwsa_highlightedProfilesBanner')?.style.setProperty('display', 'none');
+        document.querySelector(sel.highlighted)?.style.setProperty('display', 'none');
 
         const hidden = new Set(await GM.getValue(HIDELIST, []));
         const chatted = new Set(await GM.getValue(CHATTED_CACHE, []));
@@ -548,7 +574,7 @@ const listingsHandler = (() => {
         if (visit !== activeVisit) return;
 
         let changed = false;
-        const profiles = [...visit.grid.querySelectorAll(profilesSelector)];
+        const profiles = [...visit.grid.querySelectorAll(sel.visibleCard)];
         try {
             photoTracking.observe(visit, profiles, chatted, hidden);
         } catch (err) {
@@ -563,7 +589,7 @@ const listingsHandler = (() => {
             }
 
             if (visit.namesLoaded === undefined) return;
-            const img = el.querySelector('div img');
+            const img = el.querySelector(sel.cardImage);
             if (!img?.src || !img.alt) return;
             try {
                 const nameMP = getGenderByName(img.alt);
@@ -595,7 +621,7 @@ const listingsHandler = (() => {
         if (visit.canClassify === undefined) return setStatus('busy', 'Loading photo models');
         if (!visit.canClassify) return setStatus('error', 'Photo models unavailable');
         if (!visit.namesLoaded) return setStatus('error', 'Name table unavailable. Using photo scores only.');
-        const cards = [...document.querySelectorAll(profilesSelector)];
+        const cards = [...document.querySelectorAll(sel.visibleCard)];
         const outside = cards.filter(el => !visit.grid.contains(el)).length;
         const missing = cards.filter(el => !el.id).length;
         const pending = cards.filter(el => !el.id || visit.filtered.get(el) !== el.id).length;
@@ -628,7 +654,7 @@ const listingsHandler = (() => {
         function findGrid() {
             if (visit !== activeVisit || visit.grid?.isConnected) return;
             setStatus('busy', 'Waiting for listings');
-            const grid = document.querySelector('.YZDwsa_grid');
+            const grid = document.querySelector(sel.grid);
             if (!grid) return;
 
             if (!visit.grid) {
@@ -690,8 +716,8 @@ const listingsHandler = (() => {
         activeVisit.cards.disconnect();
         activeVisit.grid?.removeEventListener('click', onGridClick, true);
         activeVisit = null;
-        document.getElementById('batchHide')?.remove();
-        document.getElementById('openAllVisibleProfiles')?.remove();
+        document.getElementById(ui.batch)?.remove();
+        document.getElementById(ui.openAll)?.remove();
         for (const el of selectedForBatchHide) el.style.outline = '';
         selectedForBatchHide.clear();
     }
@@ -814,7 +840,7 @@ GM_registerMenuCommand('Download Tandem backup', async () => {
 
     try {
         await GM.setValue(LAST_BACKUP_CHATCACHE_SIZE, chatCount);
-        document.getElementById('backup-reminder')?.remove();
+        document.getElementById(ui.backup)?.remove();
     } catch (err) {
         console.error('[Tandem Extras] Could not reset the backup reminder', err);
         alert('Download started, but the backup reminder could not be reset.');
