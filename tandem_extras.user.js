@@ -227,7 +227,8 @@ async function copyChatName(event) {
     if (!id) return;
     event.preventDefault();
 
-    const names = document.querySelectorAll(sel.chatName(id));
+    const names = [...document.querySelectorAll(sel.chatName(id))]
+        .filter(el => el.getClientRects().length);
     const name = names.length === 1 && names[0].textContent.trim();
     const notice = document.createElement('div');
     notice.setAttribute('role', 'status');
