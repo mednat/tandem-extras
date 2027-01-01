@@ -5,6 +5,7 @@
 // @match       *://app.tandem.net/*
 // @require     https://cdn.jsdelivr.net/npm/face-api.js/dist/face-api.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js
+// @grant       GM.setClipboard
 // @grant       GM.setValue
 // @grant       GM.getValue
 // @grant       GM_getValues
@@ -219,21 +220,41 @@ unsafeWindow.deleteChatsWithString = async (phrase) => {
     }
 };
 
-async function copyChatName(event) {
+let autoCopyTimer;
+
+function copyChatName(event) {
     // Use the physical key because Option changes the character on macOS.
     if (event.code !== 'KeyC' || !event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey ||
         event.repeat || event.isComposing || event.defaultPrevented) return;
     const id = location.pathname.match(/\/chats\/([^/]+)\/?$/)?.[1];
     if (!id) return;
     event.preventDefault();
+    clearTimeout(autoCopyTimer);
+    writeChatName(chatName(id));
+}
 
+function chatName(id) {
     // Wide layouts can show the same chat name in more than one heading.
     const names = new Set();
     for (const el of document.querySelectorAll(sel.chatName(id))) {
         const text = el.textContent.trim();
         if (text && el.getClientRects().length) names.add(text);
     }
-    const name = names.size === 1 && [...names][0];
+    return names.size === 1 && [...names][0];
+}
+
+function autoCopyChatName(id) {
+    const deadline = Date.now() + 5000;
+    function check() {
+        if (Date.now() >= deadline) return;
+        const name = chatName(id);
+        if (name) writeChatName(name);
+        else autoCopyTimer = setTimeout(check, 100);
+    }
+    check();
+}
+
+async function writeChatName(name) {
     const notice = document.createElement('div');
     notice.setAttribute('role', 'status');
     notice.style.cssText = 'position:fixed;bottom:30px;left:12px;z-index:10001;background:#222;color:white;padding:8px';
@@ -241,7 +262,7 @@ async function copyChatName(event) {
         notice.textContent = 'Could not identify the chat name';
     } else {
         try {
-            await navigator.clipboard.writeText(name);
+            await GM.setClipboard(name);
             notice.textContent = `Copied ${name}`;
         } catch {
             notice.textContent = 'Could not write to clipboard';
@@ -854,7 +875,8 @@ if (window.scriptInitialized) return; // in case of multiple script injections
 window.scriptInitialized = true;
 document.body.appendChild(statusDot);
 
-async function handlePathChange(path) {
+async function handlePathChange(path, previousPath) {
+    clearTimeout(autoCopyTimer);
     console.log(`path is ${path}`);
 
     const listings = ['/', '/en', '/community', '/community/near'].includes(path);
@@ -867,6 +889,10 @@ async function handlePathChange(path) {
     document.removeEventListener('keydown', copyChatName);
     if (path.includes('/chats')) {
         document.addEventListener('keydown', copyChatName);
+        const id = path.match(/^\/chats\/([^/]+)\/?$/)?.[1];
+        if (id && id !== 'near' && previousPath?.replace(/\/$/, '') === `/community/${id}`) {
+            autoCopyChatName(id);
+        }
         return recordChatVisit(path.split('/').pop());
     }
     if (listings) return listingsHandler.visit();
@@ -877,8 +903,15 @@ let lastPath;
 function syncPath() {
     const path = location.pathname;
     if (path === lastPath) return;
+    let previousPath = lastPath;
+    // Only consult the referrer on a fresh navigation, never a reload or history restore.
+    if (previousPath === undefined && document.referrer &&
+        performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+        const from = new URL(document.referrer);
+        if (from.origin === location.origin) previousPath = from.pathname;
+    }
     lastPath = path;
-    handlePathChange(path).catch(err => {
+    handlePathChange(path, previousPath).catch(err => {
         if (lastPath === path) setStatus('error', 'Page setup failed. Check the console.');
         console.error('[Tandem Extras] Page setup failed', err);
     });
@@ -886,6 +919,7 @@ function syncPath() {
 
 syncPath();
 window.navigation?.addEventListener('currententrychange', syncPath);
+window.addEventListener('pagehide', () => clearTimeout(autoCopyTimer));
 
 GM_registerMenuCommand('Download Tandem backup', async () => {
     let chatCount;
