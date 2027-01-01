@@ -142,9 +142,40 @@ async function loadImage(url) {
 
 let deletingChats = false;
 
-async function deleteChat(chat, id, phrase) {
+async function reviewDeletions(matches, phrase) {
+    const dialog = document.createElement('dialog');
+    dialog.style.cssText = 'max-width:min(36rem,85vw);padding:1rem;overflow-wrap:anywhere';
+    const title = document.createElement('strong');
+    title.textContent = `Delete ${matches.length} ${matches.length === 1 ? 'conversation' : 'conversations'} containing “${phrase}”?`;
+    const list = document.createElement('ol');
+    list.style.cssText = 'max-height:50vh;overflow:auto;white-space:pre-wrap';
+    for (const { preview } of matches) {
+        const item = document.createElement('li');
+        item.textContent = preview;
+        list.append(item);
+    }
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.autofocus = true;
+    cancel.onclick = () => dialog.close();
+    const remove = document.createElement('button');
+    remove.textContent = `Delete all ${matches.length}`;
+    remove.style.marginLeft = '1rem';
+    remove.onclick = () => dialog.close('delete');
+    dialog.append(title, list, cancel, remove);
+    document.body.append(dialog);
+    try {
+        dialog.showModal();
+        await new Promise(resolve => { dialog.onclose = resolve; });
+        return dialog.returnValue === 'delete';
+    } finally {
+        dialog.remove();
+    }
+}
+
+async function deleteChat({ chat, id, preview }) {
     function checkTarget() {
-        if (!chat.isConnected || chat.id !== id || !chat.querySelector(sel.chatPreview)?.textContent.includes(phrase)) {
+        if (!id || !chat.isConnected || chat.id !== id || chat.querySelector(sel.chatPreview)?.textContent !== preview) {
             throw new Error('Conversation changed. Stopping batch deletion.');
         }
     }
@@ -173,15 +204,15 @@ unsafeWindow.deleteChatsWithString = async (phrase) => {
     if (deletingChats) throw new Error('A batch deletion is already running.');
 
     const matches = [...document.querySelectorAll(sel.conversation)]
-        .filter(chat => chat.querySelector(sel.chatPreview)?.textContent.includes(phrase))
-        .map(chat => ({ chat, id: chat.id }));
+        .map(chat => ({ chat, id: chat.id, preview: chat.querySelector(sel.chatPreview)?.textContent }))
+        .filter(({ preview }) => preview?.includes(phrase));
     if (!matches.length) return;
-    const count = matches.length;
-    if (!confirm(`Delete ${count} ${count === 1 ? 'chat' : 'chats'} whose preview contains "${phrase}"?`)) return;
+    if (matches.some(({ id }) => !id)) throw new Error('Missing conversation ID. Stopping batch deletion.');
 
     deletingChats = true;
     try {
-        for (const { chat, id } of matches) await deleteChat(chat, id, phrase);
+        if (!await reviewDeletions(matches, phrase)) return;
+        for (const match of matches) await deleteChat(match);
     } finally {
         deletingChats = false;
     }
