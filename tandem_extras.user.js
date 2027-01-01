@@ -39,6 +39,7 @@ const sel = {
     closeSlides: '.lpg_Kq_outsideContent',
 
     conversation: '.Uh2fna_Conversation',
+    chatName: id => `a[href="/community/${CSS.escape(id)}"] > h3`,
     chatPreview: '.XX3yqG_conversationPreview p',
     deleteMenu,
     deleteOption: deleteMenu + ' i[name="delete"]',
@@ -217,6 +218,33 @@ unsafeWindow.deleteChatsWithString = async (phrase) => {
         deletingChats = false;
     }
 };
+
+async function copyChatName(event) {
+    // Use the physical key because Option changes the character on macOS.
+    if (event.code !== 'KeyC' || !event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey ||
+        event.repeat || event.isComposing || event.defaultPrevented) return;
+    const id = location.pathname.match(/\/chats\/([^/]+)\/?$/)?.[1];
+    if (!id) return;
+    event.preventDefault();
+
+    const names = document.querySelectorAll(sel.chatName(id));
+    const name = names.length === 1 && names[0].textContent.trim();
+    const notice = document.createElement('div');
+    notice.setAttribute('role', 'status');
+    notice.style.cssText = 'position:fixed;bottom:30px;left:12px;z-index:10001;background:#222;color:white;padding:8px';
+    if (!name) {
+        notice.textContent = 'Could not identify the chat name';
+    } else {
+        try {
+            await navigator.clipboard.writeText(name);
+            notice.textContent = `Copied ${name}`;
+        } catch {
+            notice.textContent = 'Could not write to clipboard';
+        }
+    }
+    document.body.append(notice);
+    setTimeout(() => notice.remove(), 1800);
+}
 
 async function recordChatVisit(id) {
     if (!id || id === 'chats') return; // No conversation selected.
@@ -831,7 +859,11 @@ async function handlePathChange(path) {
     listingsHandler.cleanup();
     profileHandler.cleanup();
 
-    if (path.includes('/chats')) return recordChatVisit(path.split('/').pop());
+    document.removeEventListener('keydown', copyChatName);
+    if (path.includes('/chats')) {
+        document.addEventListener('keydown', copyChatName);
+        return recordChatVisit(path.split('/').pop());
+    }
     if (listings) return listingsHandler.visit();
     if (path.includes('/community')) return profileHandler.visit(path.split('/').pop());
 }
