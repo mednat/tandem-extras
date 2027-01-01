@@ -4,7 +4,6 @@
 // @license     MIT
 // @match       *://app.tandem.net/*
 // @require     https://cdn.jsdelivr.net/npm/face-api.js/dist/face-api.min.js
-// @require     https://rawcdn.githack.com/mednat/tandem-extras/refs/heads/main/fb-leak_forename_male-probs.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js
 // @grant       GM.setValue
 // @grant       GM.getValue
@@ -16,11 +15,12 @@
 (() => {
 'use strict';
 
-const firstNameMaleProbs = window.firstNameMaleProbs;
+const NAME_TABLE_URL = 'https://rawcdn.githack.com/mednat/tandem-extras/refs/heads/main/fb-leak_forename_male-probs.js';
+let firstNameMaleProbs;
 const FACEAPI_MODELS_URL ='https://raw.githubusercontent.com/justadudewhohacks/face-api.js/refs/heads/master/weights';
 
 
-unsafeWindow.getFirstNameMaleProb = (firstName) => firstNameMaleProbs[firstName];
+unsafeWindow.getFirstNameMaleProb = (firstName) => firstNameMaleProbs?.[firstName];
 
 const statusDot = document.createElement('span');
 statusDot.style.cssText = 'position:fixed;bottom:12px;left:12px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px white;z-index:10001';
@@ -507,6 +507,25 @@ const listingsHandler = (() => {
 
     let activeVisit;
     let modelsReady;
+    let namesReady;
+
+    async function loadNames() {
+        try {
+            const { status, responseText } = await GM.xmlHttpRequest({
+                method: 'GET', url: NAME_TABLE_URL, timeout: 15000,
+            });
+            if (status !== 200) throw new Error('Name table request failed');
+            // The existing file wraps a JSON object in a window assignment. Never execute it.
+            const start = responseText.indexOf('{');
+            const end = responseText.lastIndexOf('}');
+            if (start < 0 || end <= start) throw new Error('Invalid name table');
+            firstNameMaleProbs = JSON.parse(responseText.slice(start, end + 1));
+            return true;
+        } catch {
+            console.warn('[Tandem Extras] Name table unavailable. Using photo scores only.');
+            return false;
+        }
+    }
 
     async function loadModels() {
         try {
@@ -543,6 +562,7 @@ const listingsHandler = (() => {
                 return;
             }
 
+            if (visit.namesLoaded === undefined) return;
             const img = el.querySelector('div img');
             if (!img?.src || !img.alt) return;
             try {
@@ -571,8 +591,10 @@ const listingsHandler = (() => {
         if (visit !== activeVisit || visit.queued) return;
         if (visit.filterError) return setStatus('error', 'Filtering error. Check the console.');
         if (!visit.grid?.isConnected) return setStatus('busy', 'Waiting for listings');
+        if (visit.namesLoaded === undefined) return setStatus('busy', 'Loading name table');
         if (visit.canClassify === undefined) return setStatus('busy', 'Loading photo models');
         if (!visit.canClassify) return setStatus('error', 'Photo models unavailable');
+        if (!visit.namesLoaded) return setStatus('error', 'Name table unavailable. Using photo scores only.');
         const cards = [...document.querySelectorAll(profilesSelector)];
         const outside = cards.filter(el => !visit.grid.contains(el)).length;
         const missing = cards.filter(el => !el.id).length;
@@ -627,6 +649,12 @@ const listingsHandler = (() => {
         visit.page = new MutationObserver(findGrid);
         visit.page.observe(document.body, { childList: true, subtree: true });
         findGrid();
+        namesReady.then(loaded => {
+            if (!loaded) namesReady = null; // Retry on the next listings visit.
+            if (visit !== activeVisit) return;
+            visit.namesLoaded = loaded;
+            if (visit.grid) queueFilter();
+        });
         modelsReady.then(loaded => {
             if (!loaded) modelsReady = null; // Retry on the next visit.
             if (visit !== activeVisit) return;
@@ -639,6 +667,7 @@ const listingsHandler = (() => {
         setStatus('busy', 'Waiting for listings');
         void saveFollowingAndBlockedLists();
         showColors = colorsEnabled();
+        namesReady ??= loadNames();
         modelsReady ??= loadModels();
         const current = {
             filtered: new WeakMap(),
