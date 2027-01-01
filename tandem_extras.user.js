@@ -227,9 +227,13 @@ async function copyChatName(event) {
     if (!id) return;
     event.preventDefault();
 
-    const names = [...document.querySelectorAll(sel.chatName(id))]
-        .filter(el => el.getClientRects().length);
-    const name = names.length === 1 && names[0].textContent.trim();
+    // Wide layouts can show the same chat name in more than one heading.
+    const names = new Set();
+    for (const el of document.querySelectorAll(sel.chatName(id))) {
+        const text = el.textContent.trim();
+        if (text && el.getClientRects().length) names.add(text);
+    }
+    const name = names.size === 1 && [...names][0];
     const notice = document.createElement('div');
     notice.setAttribute('role', 'status');
     notice.style.cssText = 'position:fixed;bottom:30px;left:12px;z-index:10001;background:#222;color:white;padding:8px';
